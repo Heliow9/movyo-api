@@ -3,6 +3,7 @@ const mongoose = require("../lib/mongoId");
 const { pool } = require("../db/mysql");
 const { queryWithRetry } = require("../lib/mysqlRetry");
 const crypto = require("crypto");
+const { isDeepStrictEqual } = require("node:util");
 const { MercadoPagoConfig, Payment } = require("mercadopago");
 
 const Pedido = require("../models/Pedido");
@@ -16,6 +17,7 @@ const Frete = require("../models/Frete");
 const { enviarMensagem } = require("../utils/bot");
 const { todayYmd } = require("../utils/operationalDate");
 const { getCaixaAberto, vincularPedidoAoCaixa, registrarMovimentoVenda, recalcularCaixa } = require("../services/caixaService");
+const { autorizarCancelamento } = require("../services/cancelamentoAutorizacaoService");
 const {
   cancelarPedidoComAuditoria,
   pedidoJaCancelado,
@@ -113,6 +115,7 @@ function rowToPedidoLean(row = {}) {
   pedido.formadePagamento = row.formaPagamento || row.formadePagamento || "";
   pedido.formaPagamento = row.formaPagamento || row.formadePagamento || "";
   pedido.itens = parseJsonSafe(row.itens, []);
+  pedido.itensCancelados = parseJsonSafe(row.itensCancelados, []);
   pedido.pagamentos = parseJsonSafe(row.pagamentos, []);
   pedido.pagamento = parseJsonSafe(row.pagamento, null);
   pedido.pedidoOriginalSnapshot = parseJsonSafe(row.pedidoOriginalSnapshot, null);
@@ -153,7 +156,7 @@ const PEDIDOS_LIST_COLUMNS = `
   recebidoPorNome, fechadoPor, fechadoPorNome, criadoPor, criadoPorNome, criadoEm, pagoEm,
   aceitoEm, emProducaoEm, emEntregaEm, statusAtualizadoEm, entregueEm, canceladoEm,
   motivoCancelamento, cancelamentoTipo, valorCancelado, estornoStatus, estornoValor, estornoEm,
-  estornoErro, pedidoOriginalSnapshot, dataOperacional, caixaSessaoId, operadorCaixaId,
+  estornoErro, itensCancelados, pedidoOriginalSnapshot, dataOperacional, caixaSessaoId, operadorCaixaId,
   operadorCaixaNome, ofertaEntrega, comprovanteEntrega, ocorrenciasEntrega, linkEntrega,
   distanciaPercorridaKm, tempoEntregaSegundos, valorRecebidoMotorista, latitudeCliente,
   longitudeCliente, created_at, updated_at
@@ -2254,6 +2257,7 @@ const cancelarPedido = async (req, res) => {
       return res.status(403).json({ message: "Pedido nÃ£o pertence a este restaurante." });
     }
 
+    await autorizarCancelamento(req, restauranteId);
     const tipoCancelamento = String(req.body?.tipoCancelamento || req.body?.tipo || "").trim();
     if (statusBloqueiaCancelamento(pedido, tipoCancelamento)) {
       return res.status(409).json({
@@ -2388,6 +2392,7 @@ const cancelarPedido = async (req, res) => {
 
     return res.json({ ok: true, pedido, mesa: mesaAtualizada });
   } catch (error) {
+    if (error.status && error.code) return res.status(error.status).json({ code: error.code, message: error.message });
     console.error("Erro ao cancelar pedido:", error);
     return res.status(500).json({ message: "Erro ao cancelar pedido.", error: error.message });
   }
@@ -2415,6 +2420,7 @@ const cancelarItemPedido = async (req, res) => {
       return res.status(403).json({ message: "Pedido nÃ£o pertence a este restaurante." });
     }
 
+    await autorizarCancelamento(req, restauranteId);
     const st = String(pedido.status || "");
     if (["entregue", "cancelado"].includes(st)) {
       return res.status(409).json({
@@ -2434,6 +2440,12 @@ const cancelarItemPedido = async (req, res) => {
     }
 
     const itensArr = Array.isArray(pedido.itens) ? pedido.itens : [];
+    if (!Array.isArray(req.body?.itensEsperados)) {
+      return res.status(428).json({ code: "ITEM_VERSION_REQUIRED", message: "Atualize o Movyo Hub para cancelar itens." });
+    }
+    if (!isDeepStrictEqual(req.body.itensEsperados, itensArr)) {
+      return res.status(409).json({ code: "ORDER_CHANGED", message: "O pedido mudou. Confira a lista e selecione o item novamente." });
+    }
     if (itemIndex >= itensArr.length) {
       return res.status(404).json({ message: "Item nÃ£o encontrado (Ã­ndice fora da lista)." });
     }
@@ -2442,14 +2454,19 @@ const cancelarItemPedido = async (req, res) => {
     const role = req.user?.role === "garcom" ? "garcom" : "restaurante";
 
     const item = itensArr[itemIndex];
+    const previous = pedido.toObject();
+    const expected = Object.fromEntries(
+      ["itens", "itensCancelados", "status", "statusPagamento", "pagamentos", "valorPago", "total", "totalBruto",
+        "descontoValor", "valorDesconto", "taxaEntrega"].map((field) => [field, previous[field] ?? null])
+    );
 
     const qtd = Number(item?.quantidade || 1);
     const unit = Number(item?.precoUnitario || 0);
     const totalItem = Number.isFinite(item?.precoTotal) ? Number(item.precoTotal) : qtd * unit;
 
-    pedido.itens.splice(itemIndex, 1);
+    pedido.itens = itensArr.filter((_item, index) => index !== itemIndex);
 
-    pedido.itensCancelados = pedido.itensCancelados || [];
+    pedido.itensCancelados = [...(pedido.itensCancelados || [])];
     pedido.itensCancelados.push({
       item,
       canceladoEm: new Date(),
@@ -2467,15 +2484,30 @@ const cancelarItemPedido = async (req, res) => {
       return acc + (Number.isFinite(t) ? t : 0);
     }, 0);
 
-    pedido.valorTotal = Number.isFinite(novoTotal) ? novoTotal : 0;
+    const brutoAnterior = round2(novoTotal + totalItem);
+    const descontoAnterior = Number(pedido.descontoValor || pedido.valorDesconto || 0);
+    const desconto = round2(Math.min(novoTotal, Math.max(0, descontoAnterior)));
+    const acrescimos = round2(Number(pedido.valorTotal ?? pedido.total ?? 0) - brutoAnterior + descontoAnterior);
+    pedido.totalBruto = round2(novoTotal);
+    pedido.descontoValor = desconto;
+    pedido.valorDesconto = desconto;
+    pedido.valorTotal = round2(Math.max(0, novoTotal - desconto + acrescimos));
 
     // âœ… apÃ³s alterar itens e valorTotal
     aplicarStatusPorPagamentoTotal(pedido);
 
-    await pedido.save();
+    const atualizado = await Pedido.findByIdAndUpdate(pedido._id, { $set: {
+      itens: pedido.itens, itensCancelados: pedido.itensCancelados, totalBruto: pedido.totalBruto,
+      descontoValor: pedido.descontoValor, valorDesconto: pedido.valorDesconto, total: pedido.total,
+      valorPendente: pedido.valorPendente, status: pedido.status, statusPagamento: pedido.statusPagamento,
+      formaPagamento: pedido.formadePagamento,
+    } }, { previous, expected });
+    if (!atualizado) {
+      return res.status(409).json({ code: "ORDER_CHANGED", message: "O pedido mudou. Confira a lista e selecione o item novamente." });
+    }
 
     if (req.io) {
-      req.io.to(`restaurante-${restauranteId}`).emit("pedidoAtualizado", pedido);
+      req.io.to(`restaurante-${restauranteId}`).emit("pedidoAtualizado", atualizado);
       req.io.to(`restaurante-${restauranteId}`).emit("itemCancelado", {
         pedidoId: pedido._id,
         itemIndex,
@@ -2483,8 +2515,9 @@ const cancelarItemPedido = async (req, res) => {
       });
     }
 
-    return res.json({ ok: true, pedido });
+    return res.json({ ok: true, pedido: atualizado });
   } catch (error) {
+    if (error.status && error.code) return res.status(error.status).json({ code: error.code, message: error.message });
     console.error("Erro ao cancelar item:", error);
     return res.status(500).json({ message: "Erro ao cancelar item.", error: error.message });
   }

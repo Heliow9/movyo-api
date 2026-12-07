@@ -10,7 +10,7 @@ function roleFromReq(req) {
 }
 
 function permissoesFromReq(req) {
-  return req?.user?.permissoes || req?.permissoes || {};
+  return req?.garcom?.permissoes || req?.user?.permissoes || req?.permissoes || {};
 }
 
 function createAuthorizationError(status, code, message) {
@@ -38,7 +38,7 @@ async function autorizarCancelamento(req, restauranteId) {
     return { autorizado: true, modo: "permissao_direta" };
   }
 
-  const caixa = await getCaixaAberto(restauranteId).catch(() => null);
+  const caixa = await getCaixaAberto(restauranteId);
   if (!caixa) {
     throw createAuthorizationError(
       409,
@@ -75,7 +75,7 @@ async function autorizarCancelamento(req, restauranteId) {
   }
   if (pinInformado !== pinConfigurado) {
     throw createAuthorizationError(
-      401,
+      403,
       "PIN_GERENTE_INVALIDO",
       "PIN do operador responsavel pelo caixa invalido."
     );
