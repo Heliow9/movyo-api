@@ -584,6 +584,9 @@ exports.abrirPedidoBalcao = async (req, res) => {
 
   try {
     const { restauranteId, nomeCliente, telefoneCliente, itens } = req.body;
+    if (restauranteId && String(restauranteId) !== String(req.restauranteId)) {
+      return res.status(403).json({ code: "RESTAURANTE_MISMATCH" });
+    }
 
     log("REQUEST RECEBIDA /abrirPedidoBalcao", {
       path: req.originalUrl || req.url,
@@ -792,6 +795,9 @@ exports.adicionarItensBalcao = async (req, res) => {
         : await Pedido.findById(pedidoId);
 
     if (!pedido) return res.status(404).json({ message: "Pedido não encontrado." });
+    if (String(pedido.restaurante) !== String(req.restauranteId)) {
+      return res.status(403).json({ code: "RESTAURANTE_MISMATCH" });
+    }
 
     // ✅ Se o garçom adicionou itens no balcão, mantém a venda vinculada ao turno dele.
     {
@@ -873,10 +879,7 @@ exports.registrarPagamentoBalcao = async (req, res) => {
       return res.status(400).json({ message: "Valor inválido." });
     }
 
-    const pedido =
-      req.role === "garcom"
-        ? await assertPedidoDoRestaurante(req, pedidoId)
-        : await Pedido.findById(pedidoId);
+    const pedido = await assertPedidoDoRestaurante(req, pedidoId);
 
     if (!pedido) return res.status(404).json({ message: "Pedido não encontrado." });
 
@@ -1276,10 +1279,7 @@ exports.fecharPedidoBalcao = async (req, res) => {
   try {
     const { pedidoId } = req.params;
 
-    const pedido =
-      req.role === "garcom"
-        ? await assertPedidoDoRestaurante(req, pedidoId)
-        : await Pedido.findById(pedidoId);
+    const pedido = await assertPedidoDoRestaurante(req, pedidoId);
 
     if (!pedido) return res.status(404).json({ message: "Pedido não encontrado." });
 

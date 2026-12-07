@@ -104,7 +104,9 @@ exports.caixaAtual = async (req, res) => {
     }
 
     const caixa = await getCaixaAberto(restauranteId);
-    const atualizado = caixa?._id ? await montarCaixaComTotais(caixa) : null;
+    const atualizado = caixa?._id ? await montarCaixaComTotais(caixa, {
+      reconciliar: !process.env.MOVYO_OPERATION_SYNC_STORE,
+    }) : null;
     const movimentos = atualizado?._id
       ? await movimentosRecentesDoCaixa(restauranteId, atualizado._id || atualizado.id)
       : [];
@@ -299,7 +301,7 @@ exports.relatorios = async (req, res) => {
     const tipo = String(req.query.tipo || 'data').toLowerCase();
     const { start, end } = rangeDatas(req.query);
     let caixas = await buscarCaixasRelatorio(restauranteId, start, end);
-    for (const c of caixas) {
+    for (const c of process.env.MOVYO_OPERATION_SYNC_STORE ? [] : caixas) {
       try {
         await recalcularCaixa(c._id || c.id);
       } catch (error) {

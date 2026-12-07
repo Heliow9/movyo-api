@@ -762,10 +762,7 @@ exports.abrirMesaPainel = async (req, res) => {
     const { mesaId } = req.params;
     const { nomeCliente } = req.body;
 
-    const mesa =
-      req.role === "garcom"
-        ? await assertMesaDoRestaurante(req, mesaId)
-        : await Mesa.findById(mesaId);
+    const mesa = await assertMesaDoRestaurante(req, mesaId);
 
     if (!mesa) return res.status(404).json({ message: "Mesa não encontrada" });
 
@@ -849,10 +846,16 @@ exports.adicionarItensMesaPainel = async (req, res) => {
         : await Mesa.findById(mesaId);
 
     if (!mesa) return res.status(404).json({ message: "Mesa não encontrada" });
+    if (String(mesa.restauranteId) !== String(req.restauranteId)) {
+      return res.status(403).json({ code: "RESTAURANTE_MISMATCH" });
+    }
     if (!mesa.pedidoAtualId) return res.status(409).json({ message: "Mesa sem comanda aberta." });
 
     const pedido = await Pedido.findById(mesa.pedidoAtualId);
     if (!pedido) return res.status(404).json({ message: "Pedido atual não encontrado." });
+    if (String(pedido.restaurante) !== String(req.restauranteId)) {
+      return res.status(403).json({ code: "RESTAURANTE_MISMATCH" });
+    }
 
     const caixa = await exigirCaixaAberto(mesa.restauranteId);
     await vincularPedidoAoCaixa(pedido, caixa);
@@ -944,10 +947,7 @@ exports.registrarPagamentoMesaPainel = async (req, res) => {
       return res.status(400).json({ message: "Valor inválido." });
     }
 
-    const mesa =
-      req.role === "garcom"
-        ? await assertMesaDoRestaurante(req, mesaId)
-        : await Mesa.findById(mesaId);
+    const mesa = await assertMesaDoRestaurante(req, mesaId);
 
     if (!mesa) return res.status(404).json({ message: "Mesa não encontrada" });
     if (!mesa.pedidoAtualId) return res.status(409).json({ message: "Mesa sem comanda aberta." });
@@ -1253,10 +1253,7 @@ exports.fecharMesaPainel = async (req, res) => {
   try {
     const { mesaId } = req.params;
 
-    const mesa =
-      req.role === "garcom"
-        ? await assertMesaDoRestaurante(req, mesaId)
-        : await Mesa.findById(mesaId);
+    const mesa = await assertMesaDoRestaurante(req, mesaId);
 
     if (!mesa) return res.status(404).json({ message: "Mesa não encontrada" });
     if (!mesa.pedidoAtualId) return res.status(409).json({ message: "Mesa sem comanda aberta." });

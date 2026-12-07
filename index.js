@@ -4,6 +4,8 @@
 require("dotenv").config();
 const express = require("express");
 const http = require("http");
+const https = require("https");
+const fs = require("fs");
 const cors = require("cors");
 const compression = require("compression");
 const socketIo = require("socket.io");
@@ -15,6 +17,7 @@ const { iniciarBot } = require("./utils/bot");
 const Restaurante = require("./models/Restaurante");
 const { pool, testConnection } = require("./db/mysql");
 const { syncAllModels } = require("./lib/mysqlModelFactory");
+const { syncRuntime } = require("./middlewares/guardedOperations");
 const apiMonitor = require("./utils/apiMonitor");
 const { cancelarPedidosVitrineExpirados } = require("./services/pedidoCancelamentoService");
 const { recuperarOfertasPendentes } = require("./services/deliveryOfferService");
@@ -47,7 +50,7 @@ server.keepAliveTimeout = Math.max(5000, Number(process.env.HTTP_KEEP_ALIVE_TIME
 server.headersTimeout = Math.max(server.keepAliveTimeout + 1000, Number(process.env.HTTP_HEADERS_TIMEOUT_MS || 66000));
 server.requestTimeout = Math.max(10000, Number(process.env.HTTP_REQUEST_TIMEOUT_MS || 120000));
 
-const io = socketIo(server, {
+const socketOptions = {
   cors: {
     origin(origin, cb) {
       if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
@@ -55,7 +58,16 @@ const io = socketIo(server, {
     },
     methods: ["GET", "POST", "PUT", "DELETE"],
   },
-});
+};
+const io = socketIo(server, socketOptions);
+const lanTls = process.env.MOVYO_TLS_PFX
+  ? https.createServer({
+      pfx: fs.readFileSync(process.env.MOVYO_TLS_PFX),
+      passphrase: process.env.MOVYO_TLS_PASSPHRASE,
+      minVersion: "TLSv1.2",
+    }, app)
+  : null;
+if (lanTls) io.attach(lanTls, socketOptions);
 
 /**
  * ✅ Socket handlers
@@ -110,6 +122,7 @@ app.use(cors({
     "X-Requested-With",
     "x-movyo-client",
     "X-Movyo-Version",
+    "X-Movyo-Operation-Id",
     "x-restaurante-id",
     "X-IFood-Signature",
   ],
@@ -151,6 +164,10 @@ app.use((req, res, next) => {
   next();
 });
 
+if (process.env.MOVYO_LAN_HUB_DIRECTORY) {
+  app.use(express.static(process.env.MOVYO_LAN_HUB_DIRECTORY));
+}
+
 app.use("/uploads", express.static(path.join(__dirname, "uploads"), {
   etag: true,
   lastModified: true,
@@ -177,6 +194,12 @@ try {
 // ROTAS PADRONIZADAS
 // -------------------------------
 app.use("/api/internal/ponto-certo", require("./routes/pontoCertoInternalRoutes"));
+if (syncRuntime?.receiver) app.post("/api/internal/operacao/:action", syncRuntime.receiver);
+if (syncRuntime?.status) {
+  const authOperacao = require("./middlewares/authRestaurante");
+  app.get("/api/operacao/estado", authOperacao, syncRuntime.status);
+  app.get("/api/operacao/comprovante/:operationId", authOperacao, syncRuntime.receipt);
+}
 app.use("/api/restaurantes", require("./routes/restauranteRoutes"));
 app.use("/api/saas", require("./routes/saasRoutes"));
 app.use("/api/auditoria", require("./routes/auditoriaRoutes"));
@@ -313,10 +336,13 @@ async function iniciarBanco() {
     if (String(process.env.SYNC_SCHEMA_ON_STARTUP || "true").toLowerCase() !== "false") {
       await syncAllModels();
     }
-    await recuperarOfertasPendentes(io);
-    await recuperarEventosIfoodPendentes(io);
-    startIfoodPolling(io);
-    await restaurarBotsLigados();
+    await syncRuntime?.initialize();
+    if (!process.env.MOVYO_OPERATION_SYNC_STORE) {
+      await recuperarOfertasPendentes(io);
+      await recuperarEventosIfoodPendentes(io);
+      startIfoodPolling(io);
+      await restaurarBotsLigados();
+    }
     databaseReady = true;
     databaseLastError = null;
   } catch (err) {
@@ -333,7 +359,11 @@ iniciarBanco();
    ✅ START SERVER
    ========================================================= */
 const PORT = process.env.PORT || 10000;
-server.listen(PORT, () => console.log(`🚀 Servidor rodando na porta ${PORT}`));
+const listenHost = process.env.MOVYO_BIND_HOST || undefined;
+server.listen({ port: Number(PORT), host: listenHost }, () => console.log(`🚀 Servidor rodando na porta ${PORT}`));
+if (lanTls) lanTls.listen({ port: Number(process.env.MOVYO_TLS_PORT || 17633), host: process.env.MOVYO_TLS_HOST }, () => {
+  console.log("Movyo LAN HTTPS ativo.");
+});
 
 /* =========================================================
    ✅ SHUTDOWN GRACEFUL (não crasha ao encerrar)
@@ -343,8 +373,10 @@ function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   databaseReady = false;
+  syncRuntime?.close?.();
   console.log(`\n🧯 Recebido ${signal}. Encerrando com segurança...`);
   io.disconnectSockets(true);
+  lanTls?.close();
   server.close(async () => {
     try { await pool.end(); } catch (_) {}
     console.log("✅ Servidor encerrado.");
