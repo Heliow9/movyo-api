@@ -183,7 +183,8 @@ test("comandos reais sincronizam os mesmos registros e valores após resposta pe
     }));
     const [local, cloud] = staged;
     await localRows.installCapture({ replace: true, writer: "store" });
-    await cloudRows.installCapture({ replace: true, writer: "cloud" });
+    if (remote) await cloudRows.checkWriterFence("cloud");
+    else await cloudRows.installCapture({ replace: true, writer: "cloud" });
     // Simula o provisionamento antes da queda, em duas bases isoladas e na mesma geração.
     for (let index = 0; index < staged.length; index++) {
       const repo = createMysqlOperationalJournal([pool, cloudPool][index]);
