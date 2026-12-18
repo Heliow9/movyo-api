@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createOperationalJournal } = require("../lib/operationalJournal");
-const { recoverCloudWriter } = require("../lib/operationalRecovery");
+const { recoverCloudWriter, replicateStoreOperations } = require("../lib/operationalRecovery");
 
 function fixture() {
   let state = { holder: "store-a", generation: 7, sequence: 0 };
@@ -47,6 +47,32 @@ const handler = async (connection, payload) => {
   connection.apply(payload);
   return { ok: true, id: "receipt-test" };
 };
+
+test("a loja continua autorizada após duas quedas com replicação sem duplicidade", async () => {
+  const local = fixture(), cloud = fixture();
+  const scope = { restaurantId: "restaurant-1", writer: "store-a", generation: 7 };
+  let reachable = false, loseResponse = true;
+  const upstream = { async receive(entry) {
+    if (!reachable) throw new Error("sem internet");
+    const confirmation = await cloud.journal.receive(entry, handler);
+    if (loseResponse) { loseResponse = false; throw new Error("resposta perdida"); }
+    return { sequence: confirmation.sequence, operationId: entry.operationId };
+  } };
+  for (const period of [1, 2]) {
+    reachable = false;
+    for (const command of ["balcao.abrir", "comanda.adicionar", "caixa.movimento", "estoque.movimento"]) {
+      await local.journal.run(operation(command, `${period}-${command}`), handler);
+    }
+    await assert.rejects(replicateStoreOperations({ journal: local.journal, upstream, scope }), /sem internet/);
+    reachable = true;
+    if (period === 1) await assert.rejects(replicateStoreOperations({ journal: local.journal, upstream, scope }), /resposta perdida/);
+    await replicateStoreOperations({ journal: local.journal, upstream, scope });
+    assert.equal(local.state().holder, scope.writer);
+    assert.equal(cloud.state().holder, scope.writer);
+    assert.equal(cloud.applied().length, period * 4);
+    assert.equal((await local.journal.pending(scope)).length, 0);
+  }
+});
 
 test("quatro comandos só aplicam uma vez após o commit e a perda da resposta", async () => {
   const { journal, applied } = fixture();
