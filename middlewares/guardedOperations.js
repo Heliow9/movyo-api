@@ -30,10 +30,12 @@ function guardedOperation(command, handler) {
       return { writer: process.env.MOVYO_OPERATION_WRITER || "cloud", generation };
     }),
   });
-  return (req, res, next) => {
-    if (globallyEnabled || syncRuntime?.enabledFor(String(req.restauranteId))) return guarded(req, res, next);
-    if (syncRuntime?.resolveScope) return res.status(403).json({ code: "RESTAURANTE_MISMATCH" });
-    return handler(req, res, next);
+  return async (req, res, next) => {
+    try {
+      if (globallyEnabled || await syncRuntime?.enabledFor(String(req.restauranteId))) return guarded(req, res, next);
+      if (syncRuntime?.resolveScope) return res.status(403).json({ code: "RESTAURANTE_MISMATCH" });
+      return handler(req, res, next);
+    } catch(error) { return next(error); }
   };
 }
 

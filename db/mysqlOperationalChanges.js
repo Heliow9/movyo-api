@@ -152,15 +152,15 @@ function createMysqlOperationalChanges(pool) {
         }
       }
     },
-    async capture(connection, restaurantId, work) {
+    async capture(connection, restaurantId, work, { collect = true } = {}) {
       const batch = randomUUID();
       await connection.execute("SET @movyo_capture_batch=?, @movyo_capture_restaurant=?", [batch, restaurantId]);
       try {
         const result = await work();
-        const [rows] = await connection.execute(
+        const [rows] = collect ? await connection.execute(
           `SELECT table_name AS tableName, before_json AS previous, after_json AS current FROM ${storage}
            WHERE batch=? ORDER BY id`, [batch]
-        );
+        ) : [[]];
         await connection.execute(`DELETE FROM ${storage} WHERE batch=?`, [batch]);
         return { result, changes: rows.map((row) => ({
           table: row.tableName,

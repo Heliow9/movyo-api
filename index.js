@@ -195,6 +195,7 @@ try {
 // -------------------------------
 app.use("/api/internal/ponto-certo", require("./routes/pontoCertoInternalRoutes"));
 if (syncRuntime?.receiver) app.post("/api/internal/operacao/:action", syncRuntime.receiver);
+if (syncRuntime?.registration) app.use("/api/operacao/vinculo", require("./routes/operationalRegistrationRoutes")(syncRuntime.registration));
 if (syncRuntime?.status) {
   const authOperacao = require("./middlewares/authRestaurante");
   app.get("/api/operacao/estado", authOperacao, syncRuntime.status);
