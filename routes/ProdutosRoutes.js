@@ -15,6 +15,7 @@ const router = express.Router();
 
 // ✅ Novas rotas (fixas primeiro)
 router.put("/ordem/reordenar", authRestaurante, matchRestaurante, controller.reordenarProdutos);
+router.put("/:restauranteId/categorias/:categoriaId/reajuste", authRestaurante, matchRestaurante, require("../controllers/reajusteCategoriaController"));
 router.post("/duplicar/:id", authRestaurante, matchRestaurante, controller.duplicarProduto);
 
 router.put("/:id/ativar", authRestaurante, matchRestaurante, controller.ativarProduto);
