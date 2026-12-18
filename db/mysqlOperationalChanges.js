@@ -18,6 +18,21 @@ const events = [
   { name: "DELETE", before: "OLD", after: null },
 ];
 
+// Campos históricos ainda existentes em instalações anteriores e campos do banco
+// local do Varejo. A réplica precisa preservar essas colunas ao importar pedidos.
+const compatibilityColumns = {
+  caixa_movimentos: { criadoEm: "DATETIME" },
+  caixa_sessoes: { varejoCaixaId: "VARCHAR(24)" },
+  insumos: { quantidadeBase: "DOUBLE", minimoBase: "DOUBLE", costBase: "DECIMAL(12,2)" },
+  pedidos: {
+    pixQrCode: "TEXT", pixQrCodeBase64: "TEXT", fechadoPorRole: "VARCHAR(255)", fechadoEm: "DATETIME",
+    valorTotal: "DECIMAL(12,2)", formadePagamento: "VARCHAR(255)", estoqueBaixadoEm: "DATETIME",
+    statusEntrega: "VARCHAR(255)", entregadorSolicitacaoId: "VARCHAR(255)", entregadorSolicitacao: "LONGTEXT",
+    entregadorAceiteExpiraEm: "DATETIME", entregadorAceitoEm: "DATETIME", entregadorRecusadoEm: "DATETIME",
+    entregadorRecusaMotivo: "TEXT", historicoEntregadores: "LONGTEXT",
+  },
+};
+
 function conflict() {
   return Object.assign(new Error("O registro na nuvem diverge do registro anterior da loja."), { code: "REPLICA_DIVERGED" });
 }
@@ -82,6 +97,11 @@ function createMysqlOperationalChanges(pool) {
     async installCapture({ replace = false, writer } = {}) {
       await loadSchema();
       if (writer !== undefined && !/^[a-zA-Z0-9_-]{1,64}$/.test(writer)) throw new TypeError("Escritor inválido");
+      for (const [table, fields] of Object.entries(compatibilityColumns)) {
+        const missing = Object.entries(fields).filter(([field]) => !tableColumns.get(table).includes(field));
+        if (missing.length) await pool.query(`ALTER TABLE ${quote(table)} ${missing.map(([field, type]) => `ADD COLUMN ${quote(field)} ${type} NULL`).join(", ")}`);
+      }
+      await loadSchema();
       await pool.query(`CREATE TABLE IF NOT EXISTS ${storage} (
         id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, batch CHAR(36) NOT NULL,
         table_name VARCHAR(64) NOT NULL, before_json JSON, after_json JSON,
@@ -95,14 +115,19 @@ function createMysqlOperationalChanges(pool) {
             .map((row) => `NOT (CAST(${row}.${quote(scope)} AS BINARY) <=> CAST(@movyo_capture_restaurant AS BINARY))`).join(" OR ");
           const ownerChanged = before && after
             ? `IF NOT (CAST(OLD.${quote(scope)} AS BINARY) <=> CAST(NEW.${quote(scope)} AS BINARY)) THEN
-                 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'MOVYO_CAPTURE_SCOPE_MISMATCH';
+                 SELECT holder INTO previous_writer FROM movyo_operation_authority
+                   WHERE restaurant_id = CAST(OLD.${quote(scope)} AS CHAR CHARACTER SET ascii) FOR SHARE;
+                 IF previous_writer IS NOT NULL OR active_writer IS NOT NULL THEN
+                   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'MOVYO_CAPTURE_SCOPE_MISMATCH';
+                 END IF;
                END IF;`
             : "";
           const fence = writer ? `
             DECLARE active_writer VARCHAR(64) DEFAULT NULL;
-            ${ownerChanged}
+            DECLARE previous_writer VARCHAR(64) DEFAULT NULL;
             SELECT holder INTO active_writer FROM movyo_operation_authority
               WHERE restaurant_id = CAST(${restaurant} AS CHAR CHARACTER SET ascii) FOR SHARE;
+            ${ownerChanged}
             IF active_writer IS NOT NULL AND active_writer <> '${writer}' AND
                NOT ('${writer}' = 'cloud' AND
                     CAST(${restaurant} AS BINARY) <=> CAST(@movyo_replica_restaurant AS BINARY)) THEN
