@@ -4,7 +4,7 @@ const auth=require('../middlewares/authRestaurante');
 module.exports=function operationalRegistrationRoutes(registration){
   const router=express.Router();
   router.get('/disponibilidade',auth,(req,res)=>{
-    res.set('Cache-Control','no-store').json({automatic:process.env.MOVYO_AUTO_OPERATION_ENROLLMENT==='1'});
+    res.set('Cache-Control','no-store').json({automatic:process.env.MOVYO_AUTO_OPERATION_ENROLLMENT==='1' && req.query.ingressProtocol==='2'});
   });
   for(const [path,method] of [['/preparar','prepare'],['/confirmar','confirm'],['/concluir','complete']]){
     router.post(path,auth,async(req,res,next)=>{

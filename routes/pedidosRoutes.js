@@ -1,3 +1,4 @@
+const { externalHandler } = require("../lib/externalOrderIngress");
 // routes/pedidosRoutes.js
 const express = require("express");
 const Pedido = require("../models/Pedido");
@@ -82,8 +83,8 @@ module.exports = (io) => {
   // =========================================================
 
   // Criar pedido (vitrine / garçom / compat antigo)
-  router.post("/", criarPedido);
-  router.post("/pedido", criarPedido);
+  router.post("/", externalHandler(criarPedido));
+  router.post("/pedido", externalHandler(criarPedido));
 
   // Status / pedido
   router.get("/status/:id", getStatusPedido);

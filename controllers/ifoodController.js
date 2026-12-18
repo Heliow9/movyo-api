@@ -815,6 +815,10 @@ function verifyWebhookSignature(req) {
 }
 
 async function processIfoodEvent(event, io = null) {
+  return require("../lib/externalOrderIngress").withExternalOrderWrite(require("../db/mysql").pool,()=>processIfoodEventInternal(event,io));
+}
+
+async function processIfoodEventInternal(event, io = null) {
   const code = normalizeKey(event.fullCode || event.code || event.eventType || event.type);
   const merchantId = safeString(event.merchantId || event.metadata?.merchantId || event.payload?.merchantId, 191);
   const restaurante = await findRestauranteByMerchant(merchantId);

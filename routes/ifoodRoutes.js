@@ -1,3 +1,4 @@
+const { externalHandler } = require("../lib/externalOrderIngress");
 // routes/ifoodRoutes.js
 const express = require("express");
 const authRestaurante = require("../middlewares/authRestaurante");
@@ -28,7 +29,7 @@ module.exports = function buildIfoodRoutes({ enqueueEvent } = {}) {
   router.get("/pedidos/:pedidoId/tracking", authRestaurante, ifood.tracking);
 
   // Webhook publico configurado no Developer Portal do iFood.
-  router.post("/webhook", ifood.webhook);
+  router.post("/webhook", externalHandler(ifood.webhook));
 
   return router;
 };

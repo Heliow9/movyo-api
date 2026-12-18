@@ -1,3 +1,4 @@
+const { externalHandler } = require("../lib/externalOrderIngress");
 const express = require("express");
 const router = express.Router();
 
@@ -63,7 +64,7 @@ router.get("/og/:slug", rateLimitPublico({ prefix: "og-restaurante", max: 120 })
 router.patch("/pagamento-cartao", authRestaurante, requirePlanFeature("onlinePayments"), restauranteController.togglePagamentoCartao);
 
 // pedido publico
-router.post("/pedido", rateLimitPublico({ prefix: "checkout-restaurantes", max: 25 }), criarPedido);
+router.post("/pedido", rateLimitPublico({ prefix: "checkout-restaurantes", max: 25 }), externalHandler(criarPedido));
 
 // cliente
 router.get("/cliente/:telefone", buscarClientePorTelefone);

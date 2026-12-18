@@ -94,7 +94,7 @@ function createMysqlOperationalChanges(pool) {
         }
       }
     },
-    async installCapture({ replace = false, writer } = {}) {
+    async installCapture({ replace = false, writer, tables = Object.keys(managed), externalIngress = false } = {}) {
       await loadSchema();
       if (writer !== undefined && !/^[a-zA-Z0-9_-]{1,64}$/.test(writer)) throw new TypeError("Escritor inválido");
       for (const [table, fields] of Object.entries(compatibilityColumns)) {
@@ -108,6 +108,7 @@ function createMysqlOperationalChanges(pool) {
         INDEX movyo_capture_batch (batch, id)
       ) ENGINE=InnoDB`);
       for (const [table, scope] of Object.entries(managed)) {
+        if (!tables.includes(table)) continue;
         for (const { name, before, after } of events) {
           const trigger = `movyo_capture_${table}_${name.toLowerCase()}`;
           const restaurant = `${after || before}.${quote(scope)}`;
@@ -122,13 +123,24 @@ function createMysqlOperationalChanges(pool) {
                  END IF;
                END IF;`
             : "";
+          const external = externalIngress && writer === "cloud" && table === "pedidos" && !!after;
+          const externalCheck = external ? `
+            IF active_writer IS NOT NULL AND active_writer <> 'cloud'
+              AND @movyo_external_order_write = 1 AND @movyo_replica_restaurant IS NULL
+              AND LOWER(COALESCE(NEW.origem,'')) NOT IN ('','balcao','salao','mesa','varejo','pdv','terminal')
+              AND EXISTS (SELECT 1 FROM movyo_operation_stores WHERE restaurant_id=CAST(NEW.restaurante AS CHAR CHARACTER SET ascii)
+                AND writer=CAST(active_writer AS CHAR CHARACTER SET ascii) AND ingress_protocol=2) THEN
+              SET allow_external = 1;
+            END IF;` : "";
           const fence = writer ? `
             DECLARE active_writer VARCHAR(64) DEFAULT NULL;
             DECLARE previous_writer VARCHAR(64) DEFAULT NULL;
+            DECLARE allow_external TINYINT DEFAULT 0;
             SELECT holder INTO active_writer FROM movyo_operation_authority
               WHERE restaurant_id = CAST(${restaurant} AS CHAR CHARACTER SET ascii) FOR SHARE;
             ${ownerChanged}
-            IF active_writer IS NOT NULL AND active_writer <> '${writer}' AND
+            ${externalCheck}
+            IF allow_external = 0 AND active_writer IS NOT NULL AND active_writer <> '${writer}' AND
                NOT ('${writer}' = 'cloud' AND
                     CAST(${restaurant} AS BINARY) <=> CAST(@movyo_replica_restaurant AS BINARY)) THEN
               SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'MOVYO_WRITE_FENCED';
@@ -141,6 +153,10 @@ function createMysqlOperationalChanges(pool) {
           await pool.query(`CREATE TRIGGER IF NOT EXISTS ${quote(trigger)} AFTER ${name} ON ${quote(table)}
             FOR EACH ROW BEGIN
               ${fence}
+              ${external ? `IF allow_external = 1 THEN
+                INSERT INTO movyo_external_orders (restaurant_id,order_id,previous_json,current_json)
+                VALUES (NEW.restaurante,NEW.id,${snapshot(table,before)},${snapshot(table,after)});
+              END IF;` : ""}
               IF @movyo_capture_batch IS NOT NULL THEN
                 IF ${scopeMismatch} THEN
                   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'MOVYO_CAPTURE_SCOPE_MISMATCH';
@@ -193,14 +209,21 @@ function createMysqlOperationalChanges(pool) {
             `SELECT ${snapshot(table, "row")} AS data FROM ${quote(table)} WHERE id=? FOR UPDATE`, [id]
           );
           const found = typeof row?.data === "string" ? JSON.parse(row.data) : row?.data || null;
-          if (!isDeepStrictEqual(found, previous)) throw conflict();
+          if (!isDeepStrictEqual(found, previous)) {
+            if (table !== "pedidos" || !found || !previous || !current || found[owner] !== restaurantId) throw conflict();
+            const [[external]] = await connection.execute(
+              "SELECT event_id FROM movyo_external_orders WHERE restaurant_id=? AND order_id=? LIMIT 1",
+              [restaurantId,id]
+            );
+            if (!external) throw conflict();
+          }
           if (!current) {
             await connection.execute(`DELETE FROM ${quote(table)} WHERE id=?`, [id]);
           } else if (!previous) {
             await connection.execute(`INSERT INTO ${quote(table)} (${cols.map(quote).join(",")})
               VALUES (${cols.map(() => "?").join(",")})`, cols.map((col) => current[col]));
           } else {
-            const update = cols.filter((col) => current[col] !== previous[col]);
+            const update = cols.filter((col) => current[col] !== previous[col] && found[col] === previous[col]);
             if (update.length) await connection.execute(`UPDATE ${quote(table)} SET ${update.map((col) => quote(col) + "=?").join(",")}
               WHERE id=?`, [...update.map((col) => current[col]), id]);
           }

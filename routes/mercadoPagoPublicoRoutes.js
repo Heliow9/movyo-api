@@ -1,3 +1,4 @@
+const { externalHandler } = require("../lib/externalOrderIngress");
 // routes/mercadoPagoPublicoRoutes.js
 const express = require("express");
 const router = express.Router();
@@ -88,10 +89,10 @@ async function consultarStatusPixPublico(req, res) {
 }
 
 // Compat com a vitrine atual se ela chamar /api/publico/status/:pedidoId
-router.get("/status/:pedidoId", consultarStatusPixPublico);
+router.get("/status/:pedidoId", externalHandler(consultarStatusPixPublico));
 
 // Rota pública correta do Mercado Pago PIX
 // Montada como /api/publico/mercadopago/pix/status/:pedidoId
-router.get("/pix/status/:pedidoId", consultarStatusPixPublico);
+router.get("/pix/status/:pedidoId", externalHandler(consultarStatusPixPublico));
 
 module.exports = router;
