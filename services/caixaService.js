@@ -391,9 +391,9 @@ async function recalcularCaixa(caixaId) {
   return caixa;
 }
 
-async function montarCaixaComTotais(caixa) {
+async function montarCaixaComTotais(caixa, { reconciliar = true } = {}) {
   if (!caixa) return null;
-  if (String(caixa.status || '').toLowerCase() === 'aberto') {
+  if (reconciliar && String(caixa.status || '').toLowerCase() === 'aberto') {
     await reconciliarPedidosDoCaixaAberto(caixa);
   }
   const totals = await calcularTotaisCaixa(caixa._id || caixa.id);

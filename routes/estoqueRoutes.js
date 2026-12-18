@@ -10,6 +10,7 @@ const relatorios = require("../controllers/estoque/relatorios.controller");
 // middleware auth (ajuste o path/nome para o seu)
 const authRestaurante = require("../middlewares/authRestaurante");
 const { requirePlanFeature } = require("../middlewares/requirePlanFeature");
+const { guardedOperation } = require("../middlewares/guardedOperations");
 
 // aplica auth em tudo
 router.use(authRestaurante);
@@ -28,7 +29,7 @@ router.delete("/insumos/:id", insumos.remover);
  * MOVIMENTOS (compra/ajuste/estorno) e histórico
  */
 router.get("/insumos/:id/movimentos", movimentos.listarPorInsumo);
-router.post("/insumos/:id/movimentos", movimentos.criarMovimentoManual); // compra/ajuste
+router.post("/insumos/:id/movimentos", guardedOperation("estoque.movimento", movimentos.criarMovimentoManual)); // compra/ajuste
 
 /**
  * RECEITAS

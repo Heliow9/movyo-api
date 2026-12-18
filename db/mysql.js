@@ -1,4 +1,5 @@
 const mysql = require('mysql2/promise');
+const { currentMysqlConnection } = require('./transactionContext');
 
 const config = {
   host: process.env.MYSQL_HOST || 'movyo.mysql.uhserver.com',
@@ -22,6 +23,13 @@ const config = {
 };
 
 const pool = mysql.createPool(config);
+for (const method of ['query', 'execute']) {
+  const pooled = pool[method].bind(pool);
+  pool[method] = (...args) => {
+    const connection = currentMysqlConnection();
+    return connection ? connection[method](...args) : pooled(...args);
+  };
+}
 
 async function testConnection() {
   const conn = await pool.getConnection();

@@ -5,6 +5,7 @@ const balcaoController = require("../controllers/balcaoController");
 const authRestaurante = require("../middlewares/authRestaurante");
 const matchRestaurante = require("../middlewares/requireRestaurantMatch");
 const { requirePlanFeature } = require("../middlewares/requirePlanFeature");
+const { guardedOperation } = require("../middlewares/guardedOperations");
 router.use(authRestaurante, matchRestaurante);
 
 // =====================
@@ -15,16 +16,16 @@ router.use(authRestaurante, matchRestaurante);
 router.get("/restaurante/:restauranteId/abertos", balcaoController.listarPedidosBalcaoAbertos);
 
 // abrir um pedido no balcão
-router.post("/", balcaoController.abrirPedidoBalcao);
+router.post("/", guardedOperation("balcao.abrir", balcaoController.abrirPedidoBalcao));
 
 // buscar pedido atual / detalhes
 router.get("/:pedidoId", balcaoController.buscarPedidoBalcao);
 
 // adicionar itens no pedido balcão
-router.post("/:pedidoId/itens", balcaoController.adicionarItensBalcao);
+router.post("/:pedidoId/itens", guardedOperation("balcao.adicionar", balcaoController.adicionarItensBalcao));
 
 // pagamentos parciais dinheiro/cartão (confirmado na hora)
-router.post("/:pedidoId/pagamento", balcaoController.registrarPagamentoBalcao);
+router.post("/:pedidoId/pagamento", guardedOperation("balcao.pagamento", balcaoController.registrarPagamentoBalcao));
 
 // pix parcial: gera QR por valor
 router.post("/:pedidoId/pix", requirePlanFeature("onlinePayments"), balcaoController.gerarPixBalcao);
@@ -36,7 +37,7 @@ router.get("/:pedidoId/pix/status", balcaoController.statusPixBalcao);
 router.get("/:pedidoId/pix/:paymentId/status", balcaoController.statusPixBalcao);
 
 // fechar pedido (só se quitado)
-router.post("/:pedidoId/fechar", balcaoController.fecharPedidoBalcao);
+router.post("/:pedidoId/fechar", guardedOperation("balcao.fechar", balcaoController.fecharPedidoBalcao));
 
 // enviar pix (copia/cola + QR) via bot no WhatsApp
 router.post("/:pedidoId/pix/enviar-whatsapp", requirePlanFeature("whatsappBot"), balcaoController.enviarPixWhatsappBalcao);

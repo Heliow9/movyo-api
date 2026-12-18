@@ -5,6 +5,7 @@ const router = express.Router();
 const authRestaurante = require("../middlewares/authRestaurante");
 const garcomAtivo = require("../middlewares/garcomAtivo");
 const checkPermissao = require("../middlewares/checkPermissao");
+const { guardedOperation } = require("../middlewares/guardedOperations");
 const { requirePlanFeature, requireGarcomSlot } = require("../middlewares/requirePlanFeature");
 
 const garcomController = require("../controllers/garcomController");
@@ -55,7 +56,7 @@ router.get("/app/mesas", checkPermissao("verMesas"), mesaController.listarMesasA
 router.post(
   "/app/mesa/:mesaId/abrir",
   checkPermissao("abrirMesa"),
-  mesaController.abrirMesaPainel
+  guardedOperation("comanda.abrir", mesaController.abrirMesaPainel)
 );
 
 // 🧾 Ver comanda (mesa)
@@ -69,7 +70,7 @@ router.get(
 router.post(
   "/app/mesa/:mesaId/itens",
   checkPermissao("adicionarItem"),
-  mesaController.adicionarItensMesaApp
+  guardedOperation("comanda.adicionar", mesaController.adicionarItensMesaApp)
 );
 
 // ✅ PIX (gera QR Code)
@@ -91,7 +92,7 @@ router.get(
 router.post(
   "/app/mesa/:mesaId/fechar",
   checkPermissao("fecharConta"),
-  mesaController.fecharMesaPainel
+  guardedOperation("comanda.fechar", mesaController.fecharMesaPainel)
 );
 
 // ✅ RESUMO (Home)
@@ -101,9 +102,9 @@ router.get("/app/resumo", checkPermissao("verMesas"), mesaController.resumoHomeA
 /* =========================
    ✅ APP: BALCÃO
 ========================= */
-router.post("/app/balcao", checkPermissao("adicionarItem"), balcaoController.abrirPedidoBalcao);
-router.post("/app/balcao/:pedidoId/itens", checkPermissao("adicionarItem"), balcaoController.adicionarItensBalcao);
-router.post("/app/balcao/:pedidoId/pagamento", checkPermissao("adicionarItem"), balcaoController.registrarPagamentoBalcao);
+router.post("/app/balcao", checkPermissao("adicionarItem"), guardedOperation("balcao.abrir", balcaoController.abrirPedidoBalcao));
+router.post("/app/balcao/:pedidoId/itens", checkPermissao("adicionarItem"), guardedOperation("balcao.adicionar", balcaoController.adicionarItensBalcao));
+router.post("/app/balcao/:pedidoId/pagamento", checkPermissao("adicionarItem"), guardedOperation("balcao.pagamento", balcaoController.registrarPagamentoBalcao));
 router.post("/app/balcao/:pedidoId/pix", checkPermissao("adicionarItem"), requirePlanFeature("onlinePayments"), balcaoController.gerarPixBalcao);
 router.get("/app/balcao/:pedidoId/pix/status", checkPermissao("adicionarItem"), balcaoController.statusPixBalcao);
 router.post("/app/balcao/:pedidoId/pix/enviar-whatsapp", checkPermissao("adicionarItem"), requirePlanFeature("whatsappBot"), balcaoController.enviarPixWhatsappBalcao);
