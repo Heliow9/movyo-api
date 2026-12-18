@@ -14,8 +14,22 @@ const { initializeExternalIngress } = require('../lib/externalOrderIngress');
     await createOperationalRegistration(pool,journal,new Map()).initialize();
     await initializeExternalIngress(pool);
     const rows=createMysqlOperationalChanges(pool);
-    await rows.installCapture({replace:true,writer:'cloud',tables:['pedidos'],externalIngress:true});
-    await rows.checkWriterFence('cloud');
+    const names=['movyo_capture_pedidos_insert','movyo_capture_pedidos_update','movyo_capture_pedidos_delete'];
+    const original=[];
+    for(const name of names){
+      const [definitions]=await pool.query('SHOW CREATE TRIGGER `'+name+'`');
+      original.push({name,sql:definitions[0]['SQL Original Statement']});
+    }
+    try {
+      await rows.installCapture({replace:true,writer:'cloud',tables:['pedidos'],externalIngress:true});
+      await rows.checkWriterFence('cloud');
+    } catch(error) {
+      for(const {name,sql} of original){
+        await pool.query('DROP TRIGGER IF EXISTS `'+name+'`');
+        await pool.query(sql);
+      }
+      throw error;
+    }
     console.log('Fila de entrada instalada e proteção das tabelas operacionais confirmada.');
   } finally { await pool.end(); }
 })().catch(error=>{console.error(error.code||error.message);process.exitCode=1;});
